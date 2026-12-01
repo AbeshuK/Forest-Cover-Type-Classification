@@ -1,0 +1,14 @@
+Missing values (total): 0 | duplicate rows: 0
+Constant columns: none
+Rare soil types (<50 rows): {'soil_type_14': 3}
+Test accuracy 0.9765 (95% CI 0.9756 to 0.9775) | macro-F1 0.9567 (95% CI 0.9535 to 0.9597)
+Tuned RF params : {'n_estimators': 100, 'min_samples_leaf': 1, 'max_features': 0.3, 'max_depth': None}
+Tuned XGB params: {'subsample': 1.0, 'n_estimators': 400, 'min_child_weight': 3, 'max_depth': 10, 'learning_rate': 0.1, 'colsample_bytree': 0.6}
+
+Original vs engineered features, leave-one-area-out:
+                 accuracy (original)  macro_f1 (classes present) (original)  accuracy (engineered)  macro_f1 (classes present) (engineered)
+held-out area                                                                                                                              
+Rawah                         0.5929                                 0.3603                 0.5976                                   0.3786
+Neota                         0.5453                                 0.4133                 0.5372                                   0.4216
+Comanche Peak                 0.5937                                 0.2617                 0.5974                                   0.2821
+Cache la Poudre               0.1968                                 0.1566                 0.2900                                   0.1976

@@ -5,8 +5,8 @@ A multi-class classification project that predicts the **forest cover type** (7 
 Built as a **Level 2 Machine Learning task** of the Elevvo Internship Program.
 
 **Headline results**
-- **Within the surveyed forest** (random 80/20 split): test accuracy **97.65%**, macro-F1 **0.9567** on 116,203 held-out cells.
-- **Into an unseen wilderness area** (leave-one-area-out): accuracy only **29-60%**. The model fills gaps inside a surveyed forest well, but it does not transfer to a new area.
+- **Within the surveyed forest** (random 80/20 split): test accuracy **97.65%** (95% CI 97.56-97.75%) and macro-F1 **0.9567** (0.9535-0.9597) on 116,203 held-out cells.
+- **Into an unseen wilderness area** (leave-one-area-out): accuracy only **20-60%** depending on the area and features. The model fills gaps inside a surveyed forest well, but it does not transfer to a new area.
 
 ---
 
@@ -32,9 +32,9 @@ Built as a **Level 2 Machine Learning task** of the Elevvo Internship Program.
 - An **ablation** deciding whether engineered combination features earn their place
 - Dummy, Logistic Regression, Decision Tree, Random Forest (plain and class-balanced) and XGBoost
 - Hyperparameter tuning (`RandomizedSearchCV`) for Random Forest and XGBoost
-- Final test evaluation: per-class report, confusion matrices, most common mistakes
+- Final test evaluation: per-class report, confusion matrices, most common mistakes, bootstrap confidence intervals
 - Feature importance two ways (built-in and grouped permutation importance)
-- A learning curve and a **leave-one-wilderness-area-out stress test** for spatial generalisation
+- A learning curve and **leave-one-wilderness-area-out stress tests** for spatial generalisation
 
 **Tech stack:** Python 3.12, pandas, scikit-learn, XGBoost, matplotlib, joblib, Jupyter
 
@@ -64,21 +64,21 @@ A model that always predicts Lodgepole Pine already scores **48.8% accuracy**, w
 | Elevation, aspect, slope, distances to hydrology / roadways / fire points, vertical distance to hydrology, three hillshade indices | 10 continuous |
 | `wilderness_area` (4) and `soil_type` (40) | 44 one-hot binary |
 
-- **Data-quality notes:** TODO (paste: missing values, duplicate rows, constant columns, rare soil types)
-- **Structure found in EDA:** elevation separates classes but overlaps strongly (Spruce/Fir vs Lodgepole, Ponderosa vs Douglas-fir). Wilderness area is a strong geographic signal: Cache la Poudre is 58% Ponderosa and holds the Cottonwood class, and Neota is 62% Spruce/Fir. Hillshade features are correlated with aspect and with each other, because they are derived from aspect and slope.
+- **Data quality:** no missing values, no duplicate rows, no constant columns. Every row has exactly one wilderness area and one soil type. One soil column (`soil_type_14`, soil type 15 in the heatmap) has only 3 rows, so its apparent purity there is not meaningful.
+- **Structure found in EDA:** elevation separates classes but overlaps strongly (Spruce/Fir vs Lodgepole, Ponderosa vs Douglas-fir). Wilderness area is a strong geographic signal: Cache la Poudre is 58% Ponderosa and holds the Cottonwood class, and Neota is 62% Spruce/Fir. Hillshade features correlate with aspect and with each other, because they are derived from aspect and slope.
 
 ---
 
 ## Approach
 
-1. **Load and validate:** schema assertions, float32 / int8 downcasting, one-hot integrity check (exactly one wilderness area and one soil type per row), value-range checks.
+1. **Load and validate:** schema assertions, float32 / int8 downcasting, one-hot integrity check, value-range checks.
 2. **EDA:** class balance, feature distributions, elevation by class, cover-type mix by wilderness area and soil type, feature correlations.
-3. **Engineered features:** row-wise formulas such as `elevation - 0.2 x horizontal_distance_to_hydrology`, `elevation - vertical_distance_to_hydrology`, sums and differences of the distance columns, Euclidean distance to water, and aspect sine/cosine. These formulas are known from prior work on this dataset and use no fitted statistics, so they cannot leak.
+3. **Engineered features:** row-wise formulas such as `elevation - 0.2 x horizontal_distance_to_hydrology`, `elevation - vertical_distance_to_hydrology`, sums and differences of the distance columns, Euclidean distance to water, and aspect sine/cosine. These are known from prior work on this dataset and use no fitted statistics, so they cannot leak.
 4. **Splits (stratified):** 80% train / 20% test. Train is split again into fit (80%) and validation (20%). The test set was used once, for the final model.
 5. **Ablation:** a Random Forest on a 100k-row subsample with and without the engineered features, adopted only if macro-F1 improves by more than 0.003.
 6. **Model comparison** on fit/validation, then **tuning** on a 50k-row subsample (3-fold, 6 candidates per model, macro-F1), refitting the best settings on all fit rows.
-7. **Final model:** the best validation model refitted on all 464,809 training rows and scored once on the test set.
-8. **Analysis:** importance, learning curve, and leave-one-area-out stress tests with three feature variants.
+7. **Final model:** the best validation model refitted on all 464,809 training rows and scored once on the test set, with 300-resample bootstrap confidence intervals.
+8. **Analysis:** importance, learning curve, and leave-one-area-out stress tests with several feature variants.
 
 ---
 
@@ -106,14 +106,16 @@ A model that always predicts Lodgepole Pine already scores **48.8% accuracy**, w
 
 Fit times are hardware-dependent (laptop, 12 threads). Re-running the notebook reproduced every metric to four decimals, and only the times changed.
 
-**Selected model:** Random Forest (tuned), with parameters TODO.
+**Tuned parameters**
+- **Random Forest (selected):** `n_estimators=100`, `max_depth=None`, `min_samples_leaf=1`, `max_features=0.3`. This is the default forest except for `max_features` (about 19 features per split instead of about 8).
+- **XGBoost:** `n_estimators=400`, `max_depth=10`, `learning_rate=0.1`, `subsample=1.0`, `colsample_bytree=0.6`, `min_child_weight=3`. Its learning rate x rounds (40) is a third below the default (60).
 
 ### Final test-set performance (tuned Random Forest, 116,203 cells)
 
 | Metric | Value | 95% bootstrap CI |
 |---|---|---|
-| Accuracy | 0.9765 | TODO |
-| Macro-F1 | 0.9567 | TODO |
+| Accuracy | 0.9765 | 0.9756 to 0.9775 |
+| Macro-F1 | 0.9567 | 0.9535 to 0.9597 |
 | Weighted-F1 | 0.9765 | n/a |
 
 | Class | Precision | Recall | F1 | Support |
@@ -174,16 +176,25 @@ Train on three areas (up to 100k rows), test on the fourth. Only training-split 
 
 For comparison, a random split at the same 100k training size gives 0.943 accuracy.
 
-**Accuracy under three feature variants**
+**Accuracy under feature variants**
 
-| Held-out area | All features | No area indicators | Continuous terrain only |
-|---|---|---|---|
-| Rawah | 0.598 | 0.589 | 0.576 |
-| Neota | 0.537 | 0.524 | 0.526 |
-| Comanche Peak | 0.597 | 0.603 | 0.593 |
-| Cache la Poudre | 0.290 | 0.406 | 0.405 |
+| Held-out area | All features | No area indicators | Continuous terrain only | Original columns (no engineered) |
+|---|---|---|---|---|
+| Rawah | 0.598 | 0.589 | 0.576 | 0.593 |
+| Neota | 0.537 | 0.524 | 0.526 | 0.545 |
+| Comanche Peak | 0.597 | 0.603 | 0.593 | 0.594 |
+| Cache la Poudre | 0.290 | 0.406 | 0.405 | 0.197 |
 
-**Original vs engineered features under leave-one-area-out:** TODO (paste the table from the final Section 10 cell)
+**Original vs engineered features** (engineered minus original, leave-one-area-out):
+
+| Held-out area | Accuracy | Macro-F1 |
+|---|---|---|
+| Rawah | +0.005 | +0.018 |
+| Neota | -0.008 | +0.008 |
+| Comanche Peak | +0.004 | +0.020 |
+| Cache la Poudre | +0.093 | +0.041 |
+
+Within the region, the same features gave +0.035 accuracy and +0.051 macro-F1 in the ablation.
 
 ### Visuals
 
@@ -199,14 +210,15 @@ For comparison, a random split at the same 100k training size gives 0.943 accura
 
 ## Key Findings
 
-- **Best model:** a tuned Random Forest with 65 features reaches test accuracy **0.9765** and macro-F1 **0.9567**. The majority-class baseline is 48.8%.
+- **Best model:** a tuned Random Forest with 65 features reaches test accuracy **0.9765** (CI 0.9756-0.9775) and macro-F1 **0.9567** (CI 0.9535-0.9597). The majority-class baseline is 48.8%.
 - **Feature engineering was the largest lever.** On a 100k-row subsample it raised validation macro-F1 from 0.850 to 0.900 (the gain at full data size was not measured). The strongest feature is elevation minus a fraction of the horizontal distance to water.
-- **Tuning and model choice barely mattered.** The four best tree ensembles span 0.9474-0.9489 macro-F1. Tuning added +0.0015 for the forest and nothing for XGBoost, whose tuned accuracy was *lower* than its default (0.9676 vs 0.9729), a sign that settings chosen on a 50k subsample under-fit the full data. Class weighting did not help, and the Random Forest fit about 3x faster than default XGBoost.
-- **The classes are not linearly separable.** Logistic Regression reaches only 72% accuracy, while a single decision tree already gets 94.6%, and ensembling adds a further 2.7 points.
-- **Errors are between ecological neighbours.** 65% of test errors are Spruce/Fir <-> Lodgepole confusions. The rarest classes have the lowest recall (Cottonwood 0.885, Aspen 0.902), below their precision.
+- **Tuning added little.** The four best tree ensembles span 0.9474-0.9489 macro-F1. The tuned forest differs from the default only in `max_features` (0.3 instead of sqrt), which gave +0.0015 macro-F1 and doubled the fit time. Its best settings (no depth limit, one-sample leaves) are the least constrained ones, consistent with a model that benefits from memorising local neighbours.
+- **The tuned XGBoost under-trained on the full data.** Its learning rate x rounds (0.1 x 400) is a third below the default (0.2 x 300), and its accuracy dropped from 0.9729 to 0.9676. Settings chosen on a 50k subsample do not always carry to full size.
+- **The classes are not linearly separable.** Logistic Regression reaches only 72% accuracy, while one decision tree already gets 94.6%, and ensembling adds 2.7 points. Class weighting did not help, and the forest fit about 3x faster than default XGBoost.
+- **Errors are between ecological neighbours.** 65% of test errors are Spruce/Fir <-> Lodgepole confusions. The rarest classes have recall below precision (Cottonwood 0.885, Aspen 0.902), and since class weighting did not help, the cause is overlapping features rather than class imbalance.
 - **The model is data-limited.** Macro-F1 still gains about +2 points per doubling of training data at 372k rows.
-- **It does not generalise to a new area.** Holding out a whole wilderness area drops accuracy from about 94-97% to 29-60%. Removing the area indicators changes accuracy by at most 1.4 points in three of four areas, and using terrain features only by at most 2.2 points. The exception is Cache la Poudre, where removing area indicators gains 11.6 points because the unseen area's own indicator is undefined. The weak transfer is therefore mostly genuine regional shift, not an encoding artifact. Rawah and Comanche Peak have similar class mixes, yet each scores only about 60% when held out, so the elevation-to-species relationship itself differs by area.
-- **Engineered features across areas:** TODO (state whether the original features perform the same under leave-one-area-out)
+- **It does not generalise to a new area.** Holding out a whole wilderness area drops accuracy from about 94-97% to 20-60%. Removing the area indicators changes accuracy by at most 1.4 points in three of four areas, and using terrain features only by at most 2.2 points, so the weak transfer is mostly genuine regional shift. The exception is Cache la Poudre, where removing area indicators gains 11.6 points because the unseen area's own indicator is undefined. Rawah and Comanche Peak have similar class mixes, yet each scores only about 60% when held out, so the elevation-to-species relationship itself differs by area.
+- **Most of the engineered features' benefit is in-region.** They gave +3.5 accuracy points within the region but only -0.8 to +0.5 points in three held-out areas (macro-F1 +0.8 to +2.0). This suggests part of their value is helping the model locate cells within the surveyed forest, though they also carry some genuine signal.
 
 ---
 
@@ -219,7 +231,7 @@ Forest-Cover-Type-Classification/
 ├── README.md
 ├── .gitignore
 ├── images/                                  # Figures saved by the notebook
-└── results/                                 # Result tables (CSV)
+└── results/                                 # Result tables (CSV) and run_summary.txt
 ```
 
 (`models/` is created by the notebook but kept out of Git because forests are large.)
@@ -259,12 +271,13 @@ jupyter
 
 ## Limitations
 
-- **Spatial autocorrelation:** neighbouring cells are very similar, so random splits are optimistic. Leave-one-area-out accuracy of 29-60% is the pessimistic bound, since an entire area is withheld. Real use would fall between the two, depending on how close the labeled cells are. The dataset has no coordinates, so finer spatial blocking was not possible.
+- **Spatial autocorrelation:** neighbouring cells are very similar, so random splits are optimistic. Leave-one-area-out accuracy of 20-60% is the pessimistic bound, since an entire area is withheld. Real use would fall between the two, depending on how close the labeled cells are. The dataset has no coordinates, so finer spatial blocking was not possible.
 - **One region only:** the model learns Roosevelt National Forest, not forests in general.
 - **Cartographic variables only:** no satellite imagery, so classes that differ by canopy rather than terrain stay hard to separate.
-- **Engineered features come from known dataset tricks:** they were chosen before looking at the results, but they are not new discoveries. Distance sums and differences may act as location fingerprints.
+- **Engineered features come from known dataset tricks:** they were chosen before looking at the results. Their gain was measured on a 100k-row subsample, and the cross-area comparison is a single run per area with no variance estimate.
 - **Search budget:** hyperparameters were searched on a 50k subsample with 6 candidates per model, and the tuned XGBoost under-performed its default.
 - **Importance caveats:** permutation importance is diluted across correlated features, and shuffling area labels creates unrealistic rows.
+- **Intervals:** the bootstrap confidence intervals capture test-sampling noise only, not variation from training or from the random seed.
 - **Not addressed:** probability calibration and cost-sensitive rules for rare classes.
 
 ---
@@ -274,6 +287,7 @@ jupyter
 - Test few-shot adaptation: how many labeled cells from a new area are needed to recover accuracy?
 - Area-normalised features (for example elevation relative to each area's own range)
 - Spatially blocked cross-validation on data with coordinates
+- Re-tune XGBoost on a larger subsample or with the learning rate and rounds held in balance
 - LightGBM / CatBoost comparison, calibrated probabilities, class-specific thresholds
 - Prune redundant aspect and hillshade features and re-check accuracy
 
