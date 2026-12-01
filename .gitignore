@@ -14,6 +14,9 @@ __pycache__/
 # Data files
 *.csv
 
+# Trained models (ignore)
+models/
+
 # Environment variables
 .env
 
